@@ -22,19 +22,19 @@ La URL de Streamloots y el token de StreamElements se guardan sin cifrar en el n
 
 ## Publicarlo
 
-En GitHub, `Settings` → `Pages` → `Source`: **GitHub Actions**. Cada cambio en `web/` que llega a `main` se publica solo.
+GitHub Pages sirve la raíz del repositorio: `Settings` → `Pages` → `Deploy from a branch`, carpeta `/ (root)`. Cada cambio en la rama elegida se publica solo.
 
 ## Código
 
 | Archivo | Qué hace |
 | --- | --- |
-| `web/js/core.js` | Reloj, reglas, ruletas, historial y comandos, sin pantalla ni red |
-| `web/js/sources.js` | Twitch, Streamloots y StreamElements |
-| `web/js/link.js` | Envío del estado a los overlays |
-| `web/js/app.js` | Panel |
-| `web/js/overlay.js` | Overlays |
+| `js/core.js` | Reloj, reglas, ruletas, historial y comandos, sin pantalla ni red |
+| `js/sources.js` | Twitch, Streamloots y StreamElements |
+| `js/link.js` | Envío del estado a los overlays |
+| `js/app.js` | Panel |
+| `js/overlay.js` | Overlays |
 
-Pruebas: `node --test tests/core.test.mjs`. Para abrirlo en local hace falta un servidor, por ejemplo `npx serve web`.
+Pruebas: `node --test tests/core.test.mjs`. Para abrirlo en local hace falta un servidor, por ejemplo `npx serve`.
 
 La conexión con Streamloots usa el mismo canal que su widget de alertas. No es una API documentada: si la cambian, se arregla en `connectStreamloots` y `readStreamloots`.
 

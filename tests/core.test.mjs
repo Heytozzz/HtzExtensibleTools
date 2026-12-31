@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as C from '../web/js/core.js';
-import * as S from '../web/js/sources.js';
+import * as C from '../js/core.js';
+import * as S from '../js/sources.js';
 
 const T = 1_000_000;
 const fresh = () => { const s = C.defaultState(); s.clock.left = 3600; return s; };
