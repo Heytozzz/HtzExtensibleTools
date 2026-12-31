@@ -1,1 +1,41 @@
 # HtzExtensibleTools
+
+Herramientas para directos extensibles: una cuenta atrás que crece con subs, bits, donaciones y Streamloots, ruletas de tiempo que se activan con una carta, y overlays para OBS. Funciona en el navegador, sin instalar nada ni tener servidor propio.
+
+## Cómo usarlo
+
+1. Abre el panel y ve a **Conexiones**. Twitch solo pide el nombre del canal. Streamloots pide la URL de tu widget de alertas y StreamElements tu Overlay Token.
+2. En **Tiempos**, elige cuántos minutos suma cada cosa. No hay tope de horas salvo que lo pongas.
+3. En **Ruletas**, escribe el nombre de la carta que hace girar cada una. Las cartas que ya hayan llegado aparecen como botones.
+4. En **Overlays**, copia los enlaces y añádelos en OBS como fuentes de tipo Navegador.
+5. En **Simular**, prueba todo y borra las pruebas al terminar.
+
+**El panel tiene que quedarse abierto durante el directo.** Lo que ocurra con él cerrado no se cuenta, aunque el reloj sí sigue corriendo.
+
+## Comandos del chat
+
+Para el dueño del canal, los moderadores y quien se añada en **Moderadores**: `!ext +5`, `!ext -30s`, `!ext +1h30m`, `!ext pausa`, `!ext sigue`, `!ext girar [ruleta]`, `!ext deshacer`. Usa `!ext` y no `!htz` para no chocar con HtzRoulette. Los bots conocidos no pueden dar órdenes.
+
+## Privacidad
+
+La URL de Streamloots y el token de StreamElements se guardan sin cifrar en el navegador donde los escribes y solo se envían a su propio servicio. No van a los overlays. Los overlays reciben el estado del panel con [PeerJS](https://peerjs.com/), cuyo servidor público solo pone en contacto las dos páginas.
+
+## Publicarlo
+
+En GitHub, `Settings` → `Pages` → `Source`: **GitHub Actions**. Cada cambio en `web/` que llega a `main` se publica solo.
+
+## Código
+
+| Archivo | Qué hace |
+| --- | --- |
+| `web/js/core.js` | Reloj, reglas, ruletas, historial y comandos, sin pantalla ni red |
+| `web/js/sources.js` | Twitch, Streamloots y StreamElements |
+| `web/js/link.js` | Envío del estado a los overlays |
+| `web/js/app.js` | Panel |
+| `web/js/overlay.js` | Overlays |
+
+Pruebas: `node --test tests/core.test.mjs`. Para abrirlo en local hace falta un servidor, por ejemplo `npx serve web`.
+
+La conexión con Streamloots usa el mismo canal que su widget de alertas. No es una API documentada: si la cambian, se arregla en `connectStreamloots` y `readStreamloots`.
+
+El plan de lo que falta está en [PLAN.md](PLAN.md).
