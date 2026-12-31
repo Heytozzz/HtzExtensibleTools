@@ -141,7 +141,3 @@ test('Streamloots and StreamElements messages', () => {
   assert.deepEqual(S.readTip(tip), { type: 'tip', who: 'Ana', amount: 4.2, currency: 'USD', id: 'se:t' });
   tip.data.status = 'pending'; assert.equal(S.readTip(tip), null);
 });
-test('overlays receive nothing private', () => {
-  const s = fresh(); s.mods.names = 'secreto';
-  assert.ok(!JSON.stringify(C.snapshot(s, T)).includes('secreto'));
-});

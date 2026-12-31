@@ -11,6 +11,13 @@ export const normName = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300
   .toLowerCase().replace(/\s+/g, ' ').trim();
 
 const HISTORY_MAX = 1500;
+
+// Latest hits to the boss, newest last. They are not saved: after a reload the list starts empty.
+export const hits = [];
+export function showHit(item) {
+  hits.push({ id: uid(), ...item });
+  if (hits.length > 25) hits.shift();
+}
 const SEEN_MAX = 600;
 
 export function defaultWheel(name = 'Ruleta del tiempo') {
@@ -22,6 +29,19 @@ export function defaultWheel(name = 'Ruleta del tiempo') {
     segs: [[1, 30], [5, 30], [10, 20], [-5, 10], [30, 8], [60, 2]].map(([min, weight]) => ({ min, weight })),
   };
 }
+
+const DEFAULT_TRIVIA = `¿Cuál es el planeta más grande del sistema solar? | Júpiter
+¿Cuántos lados tiene un hexágono? | 6 | seis
+¿En qué año llegó el ser humano a la Luna? | 1969
+¿Cuál es el océano más grande? | Pacífico | Océano Pacífico
+¿Qué gas necesitan las plantas para la fotosíntesis? | Dióxido de carbono | CO2
+¿Cuál es el metal líquido a temperatura ambiente? | Mercurio
+¿Quién escribió Don Quijote de la Mancha? | Cervantes | Miguel de Cervantes
+¿Cuántas cuerdas tiene una guitarra clásica? | 6 | seis
+¿Cuál es la capital de Australia? | Canberra
+¿De qué color es la caja negra de un avión? | Naranja
+¿Cuántos corazones tiene un pulpo? | 3 | tres
+¿Cuál es el hueso más largo del cuerpo humano? | Fémur`;
 
 export function defaultState() {
   return {
@@ -44,7 +64,26 @@ export function defaultState() {
     seen: [], // ids of events already counted
     cards: [], // names of the Streamloots cards seen, newest first
     mods: { on: true, prefix: '!ext', allMods: true, names: '', maxMin: 60 },
-    look: { palette: 'red', panel: true, label: 'para el final', autoHideWheel: true, feedCount: 3 },
+    look: {
+      palette: 'red', panel: true, label: 'para el final', autoHideWheel: true, feedCount: 3,
+      showRan: false, ranLabel: 'transcurrido', rankCount: 5, hitCount: 8,
+    },
+    happy: { minutes: 15, mult: 2, until: 0, test: false },
+    people: {}, // time added by each person: { key: { name, sec } }
+    totals: { subs: 0, bits: 0, money: {} },
+    goals: [], // { id, name, type: subs | bits | money | hours, target, currency, reward, done }
+    chatters: {}, // messages written by each person: { key: { name, n, last } }
+    talkCfg: { gap: 0, skip: '' },
+    pollCfg: { q: '¿Qué hacemos con el reloj?', seconds: 60, opts: [{ text: 'Sumar 10 minutos', act: 'min', min: 10 }, { text: 'Girar la ruleta', act: 'wheel', min: 0 }, { text: 'Hora feliz', act: 'happy', min: 0 }] },
+    poll: null,
+    gameCfg: {
+      boss: { name: 'Jefe del chat', hp: 1000, seconds: 0, cooldown: 3, perMin: 10, win: 10, lose: 0 },
+      word: { list: 'ruleta, directo, extensible, victoria, partida, maratón, aventura, teclado, comunidad, madrugada, campeón, desafío, estrella, tormenta, misterio', win: 3, seconds: 120 },
+      number: { max: 100, win: 3, seconds: 180 },
+      trivia: { list: DEFAULT_TRIVIA, win: 3, seconds: 45 },
+      teams: { a: 'Rojo', b: 'Azul', seconds: 90, cooldown: 2, win: 5 },
+    },
+    game: null,
   };
 }
 
@@ -53,10 +92,15 @@ export function loadState(raw) {
   const base = defaultState();
   if (!raw || typeof raw !== 'object') return base;
   const s = { ...base, ...raw };
-  ['clock', 'rules', 'mods', 'look'].forEach((k) => { s[k] = { ...base[k], ...(raw[k] || {}) }; });
-  ['queue', 'history', 'seen', 'cards'].forEach((k) => { if (!Array.isArray(s[k])) s[k] = []; });
+  ['clock', 'rules', 'mods', 'look', 'happy', 'totals', 'talkCfg', 'pollCfg'].forEach((k) => { s[k] = { ...base[k], ...(raw[k] || {}) }; });
+  s.gameCfg = Object.fromEntries(Object.entries(base.gameCfg).map(([k, v]) => [k, { ...v, ...(raw.gameCfg?.[k] || {}) }]));
+  ['queue', 'history', 'seen', 'cards', 'goals'].forEach((k) => { if (!Array.isArray(s[k])) s[k] = []; });
   if (!Array.isArray(s.wheels) || !s.wheels.length) s.wheels = base.wheels;
   if (!Array.isArray(s.rules.tips)) s.rules.tips = base.rules.tips;
+  if (!raw.people) { // saved before there was a ranking: work it out from the history
+    s.people = {};
+    s.history.forEach((h) => { countEvent(s, h, 1); if (!h.undone) credit(s, h, h.sec); });
+  }
   return s;
 }
 
@@ -96,13 +140,57 @@ export function resetRun(s, now) {
   s.history = [];
   s.queue = [];
   s.spin = null;
+  s.people = {};
+  s.chatters = {};
+  s.totals = { subs: 0, bits: 0, money: {} };
+  s.goals.forEach((g) => { g.done = false; });
+  s.happy.until = 0;
+  s.poll = null;
+  s.game = null;
+  hits.length = 0;
 }
+
+// --- Totals: time added by each person (ranking) and what the goals count ---
+const RANKED = ['sub', 'gift', 'bits', 'tip', 'chest', 'wheel', 'game'];
+function credit(s, h, sec) {
+  if (!sec || !h.who || h.who === 'Anónimo' || !RANKED.includes(h.kind)) return;
+  const key = `u:${h.who.toLowerCase()}`;
+  const p = s.people[key] || (s.people[key] = { name: h.who, sec: 0 });
+  p.sec += sec;
+  if (Math.abs(p.sec) < 0.5) delete s.people[key];
+}
+function countEvent(s, h, sign, n = h.n) {
+  if (h.kind === 'sub' || h.kind === 'gift') s.totals.subs += sign * n;
+  if (h.kind === 'bits') s.totals.bits += sign * n;
+  if (h.kind === 'tip') s.totals.money[h.currency] = (s.totals.money[h.currency] || 0) + sign * h.amount;
+}
+// Who writes the most. It counts from the first time the clock starts until it reaches zero.
+const CHATTERS_MAX = 8000;
+export function countMessage(s, now, m) {
+  if (s.clock.ended || (!s.clock.running && !s.clock.ran)) return false;
+  if (BOTS.includes(m.login) || m.text.trim().startsWith('!') || nameList(s.talkCfg.skip).includes(m.login)) return false;
+  const key = `${m.test ? 't' : 'u'}:${m.login}`;
+  const p = s.chatters[key] || (s.chatters[key] = { name: m.name, n: 0, last: 0 });
+  if (p.n && now - p.last < s.talkCfg.gap * 1000) return false;
+  p.n++;
+  p.last = now;
+  p.name = m.name;
+  const keys = Object.keys(s.chatters);
+  if (keys.length > CHATTERS_MAX) { // forget the oldest among those with the fewest messages
+    keys.sort((a, b) => s.chatters[a].n - s.chatters[b].n || s.chatters[a].last - s.chatters[b].last).slice(0, 1000).forEach((k) => { delete s.chatters[k]; });
+  }
+  return true;
+}
+export const talkers = (s, count) => Object.values(s.chatters).sort((a, b) => b.n - a.n || a.last - b.last).slice(0, count).map(({ name, n }) => ({ name, n }));
+export const ranking = (s, count) => Object.values(s.people).filter((p) => p.sec > 0).sort((a, b) => b.sec - a.sec).slice(0, count);
 
 // --- History ---
 function addEntry(s, now, entry) {
   const full = { id: uid(), at: now, sec: 0, who: '', kind: '', n: 0, note: '', ...entry };
   s.history.unshift(full);
   s.history.length = Math.min(s.history.length, HISTORY_MAX);
+  credit(s, full, full.sec);
+  countEvent(s, full, 1);
   return full;
 }
 
@@ -140,6 +228,8 @@ export function addTime(s, now, sec, info = {}) {
       same.at = now;
       same.note = note || same.note;
       same.why = info.whyFor(same.n);
+      credit(s, same, applied);
+      countEvent(s, same, 1, info.n || 0);
       return same;
     }
   }
@@ -151,6 +241,7 @@ export function undo(s, now, id) {
   const entry = id ? s.history.find((h) => h.id === id) : s.history.find((h) => h.sec && !h.undone);
   if (!entry || entry.undone || !entry.sec) return null;
   entry.undone = true;
+  credit(s, entry, -entry.sec);
   shift(s, now, -entry.sec);
   return entry;
 }
@@ -158,7 +249,14 @@ export function undoTests(s, now) {
   const list = s.history.filter((h) => h.test);
   // Removals of time are put back first, so that the clock does not touch zero on the way
   [...list].sort((a, b) => a.sec - b.sec).forEach((h) => undo(s, now, h.id));
+  list.forEach((h) => countEvent(s, h, -1));
   s.history = s.history.filter((h) => !h.test);
+  hits.splice(0, hits.length, ...hits.filter((h) => !h.test));
+  Object.keys(s.chatters).filter((k) => k.startsWith('t:')).forEach((k) => { delete s.chatters[k]; });
+  if (s.happy.test) Object.assign(s.happy, { until: 0, test: false });
+  if (s.poll?.test) s.poll = null;
+  if (s.game?.test) s.game = null;
+  s.goals.forEach((g) => { if (g.done && goalNow(s, g, now) < g.target) g.done = false; });
   s.queue = s.queue.filter((q) => !q.test);
   if (s.spin?.test) s.spin = null;
 }
@@ -216,6 +314,33 @@ export function clearSpin(s, now) {
   return false;
 }
 
+// --- Happy hour and goals ---
+export const happyLeft = (s, now) => Math.max(0, s.happy.until - now);
+export function startHappy(s, now, minutes = s.happy.minutes, test = false) {
+  if (!(minutes > 0)) return false;
+  s.happy.until = Math.max(now, s.happy.until) + minutes * 60000; // a second one is added to the first
+  s.happy.test = test;
+  return true;
+}
+export function stopHappy(s) { s.happy.until = 0; }
+export function goalNow(s, g, now) {
+  if (g.type === 'subs') return s.totals.subs;
+  if (g.type === 'bits') return s.totals.bits;
+  if (g.type === 'money') return s.totals.money[String(g.currency || '').toUpperCase()] || 0;
+  return (timeRan(s, now) + timeLeft(s, now)) / 3600;
+}
+// Marks the goals that have been reached and gives their prize, once each
+export function checkGoals(s, now) {
+  const hit = s.goals.filter((g) => !g.done && g.target > 0 && goalNow(s, g, now) >= g.target);
+  const test = !!s.history[0]?.test;
+  hit.forEach((g) => {
+    g.done = true;
+    if (g.reward === 'happy') startHappy(s, now, s.happy.minutes, test);
+    if (g.reward === 'wheel') enqueue(s, s.wheels[0].id, { who: '', test });
+  });
+  return hit.length > 0;
+}
+
 // --- Events ---
 // { type: sub | gift | bits | tip | chest | card, who, tier, n, amount, currency, card, id, test }
 const TIER = { 1: 'Tier 1', 2: 'Tier 2', 3: 'Tier 3' };
@@ -233,7 +358,8 @@ export function ingest(s, now, ev) {
   const r = s.rules;
   const who = ev.who || 'Anónimo';
   const base = { who, kind: ev.type, n: ev.n || 1, test: !!ev.test };
-  const add = (min, info) => addTime(s, now, min * 60, { ...base, ...info });
+  const mult = happyLeft(s, now) ? s.happy.mult : 1;
+  const add = (min, info) => addTime(s, now, min * 60 * mult, { ...base, ...info, note: info.note || (mult !== 1 ? `hora feliz x${mult}` : '') });
   switch (ev.type) {
     case 'sub': return add(r[`sub${ev.tier}`] || 0, { why: `Sub ${ev.prime ? 'Prime' : TIER[ev.tier]} de ${who}` });
     case 'gift': return add((r[`gift${ev.tier}`] || 0) * base.n, {
@@ -264,11 +390,12 @@ export function ingest(s, now, ev) {
 // --- Chat commands ---
 // Bots repeat what viewers write, so they never give orders even though they are moderators
 export const BOTS = ['nightbot', 'streamelements', 'streamlabs', 'botrix', 'botrixoficial', 'moobot', 'fossabot', 'wizebot', 'sery_bot', 'streamer.bot'];
+const nameList = (text) => text.toLowerCase().split(/[\s,]+/).map((x) => x.replace(/^@/, '')).filter(Boolean);
 export function mayCommand(s, m) {
   if (!s.mods.on || BOTS.includes(m.login)) return false;
   if (m.broadcaster) return true;
   if (m.mod && s.mods.allMods) return true;
-  return s.mods.names.toLowerCase().split(/[\s,]+/).map((x) => x.replace(/^@/, '')).filter(Boolean).includes(m.login);
+  return nameList(s.mods.names).includes(m.login);
 }
 // +5, -10m, +30s, +1h, +1h30m
 export function parseDuration(text) {
@@ -299,6 +426,12 @@ export function command(s, now, m) {
   if (['pausa', 'pausar'].includes(word)) return pause(s, now) ? { did: 'pausa' } : null;
   if (['sigue', 'seguir', 'iniciar'].includes(word)) return start(s, now) ? { did: 'sigue' } : null;
   if (word === 'deshacer') { const e = undo(s, now); return e ? { did: 'deshacer', entry: e } : null; }
+  if (word === 'feliz') {
+    const arg = rest.split(/\s+/)[1];
+    if (normName(arg) === 'fin') { stopHappy(s); return { did: 'feliz' }; }
+    const max = m.broadcaster || !(s.mods.maxMin > 0) ? 1e4 : s.mods.maxMin;
+    return startHappy(s, now, Math.min(max, clampNum(arg ?? s.happy.minutes, 0, 1e4, 0))) ? { did: 'feliz' } : null;
+  }
   if (word === 'girar') {
     const name = normName(rest.slice(rest.split(/\s+/)[0].length));
     const w = name ? s.wheels.find((x) => normName(x.name) === name) : s.wheels[0];
@@ -319,20 +452,4 @@ export function deltaText(sec) {
   const a = Math.abs(Math.round(sec));
   const parts = [[Math.floor(a / 3600), 'h'], [Math.floor(a / 60) % 60, 'min'], [a % 60, 's']].filter(([n]) => n).map(([n, u]) => `${n} ${u}`);
   return `${sec < 0 ? '−' : '+'}${parts.join(' ') || '0 s'}`;
-}
-
-// --- What the overlays receive: nothing private, only what is drawn ---
-export function snapshot(s, now) {
-  const w = s.wheels[0];
-  return {
-    t: 'state',
-    left: timeLeft(s, now),
-    running: s.clock.running,
-    ended: s.clock.ended,
-    look: s.look,
-    idle: { name: w.name, segs: usable(w) },
-    spin: s.spin && { ...s.spin, elapsed: now - s.spin.startedAt },
-    waiting: s.queue.length,
-    feed: s.history.filter((h) => h.sec && !h.undone).slice(0, 10).map(({ id, why, sec, at }) => ({ id, why, sec, at })),
-  };
 }
